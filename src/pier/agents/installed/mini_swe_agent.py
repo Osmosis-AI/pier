@@ -624,21 +624,28 @@ class MiniSweAgent(BaseInstalledAgent):
         self._config_yaml = config_yaml
         if config_file:
             self._config_yaml = Path(config_file).read_text()
-        self._has_custom_agent_class = False
+        config = {}
         if self._config_yaml:
             try:
-                parsed_config = yaml.safe_load(self._config_yaml) or {}
+                parsed = yaml.safe_load(self._config_yaml)
             except yaml.YAMLError:
-                pass
+                pass  # mini-swe-agent validates the supplied YAML.
             else:
-                agent_config = (
-                    parsed_config.get("agent", {})
-                    if isinstance(parsed_config, dict)
-                    else {}
-                )
-                self._has_custom_agent_class = (
-                    isinstance(agent_config, dict) and "agent_class" in agent_config
-                )
+                if isinstance(parsed, dict):
+                    config = parsed
+        agent_config = config.get("agent")
+        self._has_custom_agent_class = (
+            isinstance(agent_config, dict) and "agent_class" in agent_config
+        )
+        model_config = config.get("model")
+        if not isinstance(model_config, dict):
+            model_config = {}
+        self._config_pins_model_class = model_config.get("model_class") is not None
+        config_kwargs = model_config.get("model_kwargs")
+        self._api_base = self._model_kwargs.get(
+            "api_base",
+            config_kwargs.get("api_base") if isinstance(config_kwargs, dict) else None,
+        )
 
     @staticmethod
     def name() -> str:
@@ -802,21 +809,21 @@ mini-swe-agent --help
 
     @property
     def _model_class_override(self) -> str | None:
-        """LitellmResponseModel needs the OpenAI Responses API.
-
-        An ``openai/`` model behind a configured OPENAI_BASE_URL keeps the
-        default model class, matching Harbor's port of this adapter: hosted and
-        endpoint models route through litellm's openai provider at OpenAI-
-        compatible servers that may not serve /v1/responses (deployed LoRA
-        endpoints 404 there), while plain OpenAI keys have no base URL.
-        """
         if self._model_class != "auto":
             return self._model_class
-        if self.model_name and self.model_name.startswith("openai/"):
-            if not self._get_env("OPENAI_BASE_URL"):
-                return "litellm_response"
+        if not self.model_name or self._config_pins_model_class:
             return None
-        if self.model_name and self.model_name.startswith("openrouter/"):
+        if self.model_name.startswith("openai/"):
+            # Like Harbor, keep Chat Completions for OpenAI-compatible endpoints
+            # that may only partially implement the Responses API.
+            if (
+                self._api_base
+                or self._get_env("OPENAI_BASE_URL")
+                or self._get_env("OPENAI_API_BASE")
+            ):
+                return None
+            return "litellm_response"
+        if self.model_name.startswith("openrouter/"):
             return "openrouter"
         return None
 

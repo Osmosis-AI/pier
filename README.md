@@ -136,7 +136,7 @@ through your env file.
 
 **OpenCode** uses `opencode_config` to add unknown providers or override known ones. To redirect Google to Respan, override just `options.baseURL`; to add a fully custom provider, use `opencode_config.provider.<name>` with the npm package, options, and models.
 
-**mini-swe-agent** picks a native adapter from the model-name prefix: `openai/...` → `litellm_response` (OpenAI Responses end-to-end), `openrouter/...` → `openrouter` (BYOK costs from `cost_details.upstream_inference_cost`), everything else → LiteLLM auto.
+**mini-swe-agent** uses OpenAI Responses for `openai/...` models by default. With a custom endpoint (`OPENAI_BASE_URL`, `OPENAI_API_BASE`, or `model_kwargs.api_base`), it keeps mini-swe-agent's default LiteLLM Chat Completions adapter. Set `--agent-kwarg model_class=litellm_response` to opt into Responses on a compatible endpoint. An explicit model class in the agent arguments or YAML takes precedence over automatic selection. `openrouter/...` uses the native OpenRouter adapter for BYOK costs from `cost_details.upstream_inference_cost`.
 
 ATIF conversion retains responses rejected by the agent's format validation as agent steps, with their raw content, reasoning, usage, and validation feedback. These responses remain counted once in the token totals.
 

@@ -11,6 +11,12 @@ from pier.environments.base import BaseEnvironment, ExecResult
 from pier.models.agent.context import AgentContext
 
 
+@pytest.fixture(autouse=True)
+def clear_openai_base_urls(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+
+
 class FakeEnvironment:
     def __init__(self, *, agent_install_spec: Any = None) -> None:
         self.agent_install_spec = agent_install_spec
@@ -182,6 +188,52 @@ def test_mini_swe_openai_behind_base_url_keeps_default_model_class(tmp_path: Pat
         model_name="openai/Qwen/Qwen3-4B:my-lora",
         extra_env={"OPENAI_BASE_URL": "https://inference.example.com/v1"},
     )
+
+    assert "model.model_class" not in agent._build_config_flags()
+
+
+@pytest.mark.parametrize("base_var", ["OPENAI_BASE_URL", "OPENAI_API_BASE"])
+@pytest.mark.asyncio
+async def test_mini_swe_openai_endpoint_keeps_default_model_class(
+    tmp_path: Path, base_var: str
+):
+    url = "https://inference.example.com/v1"
+    agent = MiniSweAgent(
+        logs_dir=tmp_path,
+        model_name="openai/custom-model",
+        extra_env={base_var: url, "OPENAI_API_KEY": "test-key"},
+    )
+    environment = FakeEnvironment()
+
+    await agent.run("Fix the bug", cast(BaseEnvironment, environment), AgentContext())
+
+    call = environment.exec_calls[-1]
+    assert "--model=openai/custom-model " in call["command"]
+    assert "model.model_class" not in call["command"]
+    assert call["env"][base_var] == url
+
+
+def test_mini_swe_explicit_responses_wins_over_endpoint(tmp_path: Path):
+    agent = MiniSweAgent(
+        logs_dir=tmp_path,
+        model_name="openai/custom-model",
+        extra_env={"OPENAI_BASE_URL": "https://inference.example.com/v1"},
+        model_class="litellm_response",
+    )
+
+    assert "-c model.model_class=litellm_response" in agent._build_config_flags()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"config_yaml": "model: {model_class: litellm}"},
+        {"config_yaml": "model: {model_kwargs: {api_base: 'https://example.com/v1'}}"},
+        {"model_kwargs": {"api_base": "https://example.com/v1"}},
+    ],
+)
+def test_mini_swe_respects_model_configuration(tmp_path: Path, options: dict[str, Any]):
+    agent = MiniSweAgent(logs_dir=tmp_path, model_name="openai/custom-model", **options)
 
     assert "model.model_class" not in agent._build_config_flags()
 
